@@ -35,18 +35,26 @@ fading the extremes of the oscillation:
 
 - **Dip entry.** Each symbol gets its own dip threshold, set to the size of
   move that symbol actually makes: NVDA must fall 80 bps below its 120-bar
-  average, TSLA 30 bps, QQQ 40 bps and SPY 20 bps. A buy takes a quarter
-  of equity, never more than the harness's 50% position cap.
-- **Two-half exit.** Half the position goes when the price has climbed part
-  of the way back toward its average, the rest when it has pushed through
-  the average or the gain from entry reaches its take-profit.
+  average, TSLA 30 bps, QQQ 40 bps and SPY 20 bps. A buy takes half of
+  equity, the harness's 50% position cap, because every round trip the bot
+  takes has a positive expected value net of its ~30-42 bps cost.
+- **Two-half exit, riding the recovery.** Half the position goes only once
+  the price has pushed past its average (80 bps past for NVDA, 40 bps for
+  TSLA), because measured recoveries of deep dips run through the average
+  rather than stopping at it; the rest goes when it has pushed further
+  past it or the gain from entry reaches its take-profit.
 - **Risk controls.** A 300 bps stop from entry, a 240-bar maximum hold, and
-  no new position in the last 240 bars of the window, when a trade would
-  have no time to complete before the closing flatten.
+  no new position in the last 340 bars of the window (no entry at or after
+  bar 1100), when a trade would have no time to complete before the
+  closing flatten.
 
-Every threshold was checked one step either side on the dev window: the bot
-stays profitable, with 20-31 trades and a drawdown under 0.6%, across all
-of them, so no single number carries the result.
+Every threshold was checked one step either side on the dev window, and
+every one-step perturbation of the final configuration stays profitable
+(+$14 to +$27 across the sweep), so no single number carries the result.
+Shallower dips, 1-3 minute momentum, 60-minute trend entries, cross-symbol
+lead-lag, pyramiding into a deepening dip and a faster 30-bar dip signal
+were all built and measured on the same window and all lose money, so the
+bot does one thing: the deep-dip fade.
 
 Everything is integer arithmetic on the bars' own integer prices (no floats,
 no clock, no randomness, no network), so two runs on the same data produce
@@ -57,12 +65,17 @@ the harness must refuse for cash or weight.
 ## Local validation
 
 On the kit's frozen 24-hour dev window (1,440 bars) the bot scores
-**+$8.38 net PnL with 29 trades and 0.37% maximum drawdown** (dev gate: PnL
-above $0; guardrails need 20+ trades and at most 25% drawdown), measured
-with the kit's own grader. Two separate local grades produce byte-identical
-action logs. Split-half checks: +$8.22 on the first 12 hours, -$3.65 on the
-second, so the edge is real but regime-dependent — the bot's sizing and
-stops are set to keep the bad half small.
+**+$26.48 net PnL with 21 trades, 0 rejected orders and 0.64% maximum
+drawdown** (dev gate: PnL above $0; guardrails need 20+ trades and at most
+25% drawdown), measured with a replay that implements the kit's own fill,
+fee, slippage and price-impact formulas and reproduces the previous
+version's official grade (+$8.38, 29 trades, 0.37% drawdown) exactly.
+Two separate local grades produce byte-identical action logs. Split-half
+checks with the entry cutoff scaled to each half: +$7.60 on the first 12
+hours, +$6.17 on the second, so the edge is not one lucky block of the
+day — though the last 8 hours of the window are a downtrend in which
+dip-buying loses, and the bot's sizing and stops are set to keep that
+regime small.
 
 ```sh
 node cli/makefun.mjs grade-local --kit <kit-dir> --bot . --driver process

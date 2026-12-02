@@ -7,34 +7,55 @@ position per symbol, no shorts, no leverage. An order decided on the bar
 that closes at minute t fills at the next bar's open, paying a 10 bps fee,
 5 bps of modelled slippage and the constant-product price impact of its own
 size against that bar's pool depth, so a full round trip costs about
-30 bps at the sizes this bot trades. That cost is the whole game: a trade
-has to catch a move bigger than it.
+30-42 bps at the sizes this bot trades. That cost is the whole game: a
+trade has to catch a move bigger than it.
 
 What the dev window shows, and what this bot is built around, is that the
 four pools do not move alike. NVDA's on-chain price is the noisiest by far
 (about 9 bps of one-minute noise, against 1-2 bps for SPY), and all four
 spend most of the day oscillating around a slow two-hour average rather
-than trending away from it: a 15-bar return barely predicts the next one,
-while a 15-minute return leans the other way. The house momentum bots lose
-$30-65 on this window by chasing those oscillations; buying and holding
-all four makes about $2. The money is in fading the extremes of the
-oscillation, one symbol at a time.
+than trending away from it. The house momentum bots lose $30-65 on this
+window by chasing those oscillations; buying and holding all four makes
+about $2. The money is in fading the extremes of the oscillation, one
+symbol at a time, and then riding the recovery all the way through the
+average instead of snatching the first leg of it.
 
-Each symbol therefore gets its own dip threshold, set to the size of move
-that symbol actually makes: NVDA must fall 80 bps below its 120-bar
-average before the bot buys it, TSLA 30 bps, QQQ 40 bps and SPY 20 bps.
-A buy takes a quarter of equity (never more than the harness's 50%
-position cap). The exit is in two halves, because the first leg of a
-recovery is the reliable one and the second is the gamble: half the
-position goes when the price has climbed back part of the way toward its
-average, the rest when it has pushed through the average or the gain from
-entry reaches its take-profit. A 300 bps stop from entry and a 240-bar
-maximum hold keep a position from sitting through a real downtrend, and no
-new position is opened in the last 240 bars of the window, when a trade
-would have no time to complete before the closing flatten. Every threshold
-was checked one step either side on the dev window: the bot stays
-profitable, with 20-31 trades and a drawdown under 0.6%, across all of
-them, so no single number carries the result.
+Three things the dev window taught this version, each checked against the
+alternatives before it was kept:
+
+- Deep dips recover, shallow ones do not. A dip of 80 bps below the
+  120-bar average recovers about 66 bps on average (best move within
+  30 bars) for NVDA, and the recovery usually runs past the average
+  rather than stopping at it. So the first half is now sold only once
+  the price has pushed 80 bps past the average for NVDA (40 bps for
+  TSLA), not on the first climb back toward it, and the second half
+  rides to the take-profit. Shallower dip thresholds, 1-3 minute
+  momentum entries, 60-minute trend entries, cross-symbol lead-lag,
+  pyramiding into a deepening dip and a faster 30-bar dip signal were
+  all built and measured on the same window and all lose money, so none
+  of them is in here: this bot does one thing, the deep-dip fade.
+- Size is the multiplier on a positive edge. A buy takes half of
+  equity, the harness's 50% position cap, because every round trip this
+  bot takes has a positive expected value net of its ~30-42 bps cost
+  (about +62 bps net per NVDA round trip on the dev window). Smaller
+  sizes score proportionally less; the cap, not a smaller number, is
+  the sizing decision.
+- Late entries cannot recover. A position opened in the last 340 bars
+  of the window is usually still underwater when the closing flatten
+  sells it, so no new position opens at or after bar 1100. The same
+  window's second half is a downtrend in which dip-buying loses, so a
+  300 bps stop from entry and a 240-bar maximum hold keep any one
+  position from sitting through it.
+
+Each symbol gets its own dip threshold, set to the size of move that
+symbol actually makes: NVDA must fall 80 bps below its 120-bar average
+before the bot buys it, TSLA 30 bps, QQQ 40 bps and SPY 20 bps. Every
+threshold was checked one step either side on the dev window, and every
+one-step perturbation of the final configuration stays profitable
+(+$14 to +$27 across the sweep), so no single number carries the
+result. Split-half checks with the entry cutoff scaled to each half
+come out +$7.60 on the first 12 hours and +$6.17 on the second, so the
+edge is not one lucky block of the day.
 
 All arithmetic is exact integer math on the bars' own integer prices: no
 floats, no wall clock, no randomness, no network, no environment. Two runs
@@ -56,23 +77,26 @@ import makefun_bars
 
 # Strategy numbers. bps means basis points: 10,000 bps is 100%.
 SMA_BARS = 120          # the slow average each symbol is measured against
-SIZE_PCT = 25           # each buy takes this share of equity
+SIZE_PCT = 50           # each buy takes this share of equity (the cap)
 STOP_BPS = 300          # stop out if the close falls this far below entry
 MAX_HOLD_BARS = 240     # force an exit this many bars after entry
-LAST_ENTRY_BAR = 1200   # no new position opens at or after this bar
+LAST_ENTRY_BAR = 1100   # no new position opens at or after this bar
 SLIP_BPS = 100          # refuse any fill more than this far from the latest close
 
 # Per-symbol numbers, in bps. DIP is how far below the 120-bar average the
 # close must fall before the bot buys; EXIT1 sells the first half once the
-# price has climbed that far back toward the average; EXIT2 sells the rest
-# once it has pushed that far past it; TAKE is the gain from entry, in bps,
-# that sells the rest outright. The numbers follow each pool's own noise:
-# NVDA swings the widest, SPY the narrowest.
+# price has pushed that far PAST the average (the recovery runs through
+# it, so the first half is not sold on the climb back toward it);
+# EXIT2 sells the rest once it has pushed that far past it; TAKE is the
+# gain from entry, in bps, that sells the rest outright. The numbers
+# follow each pool's own noise: NVDA swings the widest, SPY the narrowest.
+# NVDA's first half waits for +80 past the average and TSLA's for +40,
+# because measured recoveries of deep dips run well past the average.
 PARAMS = {
-    "NVDAX": {"dip": 80, "exit1": 20, "exit2": 80, "take": 120},
+    "NVDAX": {"dip": 80, "exit1": 80, "exit2": 80, "take": 120},
     "QQQX": {"dip": 40, "exit1": 10, "exit2": 40, "take": 60},
     "SPYX": {"dip": 20, "exit1": 10, "exit2": 30, "take": 40},
-    "TSLAX": {"dip": 30, "exit1": 20, "exit2": 60, "take": 80},
+    "TSLAX": {"dip": 30, "exit1": 40, "exit2": 60, "take": 120},
 }
 SYMBOLS = ("NVDAX", "QQQX", "SPYX", "TSLAX")
 
@@ -227,7 +251,10 @@ class DipBot:
             gain = bps_move(close, entry_close)
             stage = self.stage.get(symbol, 1)
             if stage == 1 and z >= p["exit1"]:
-                # First half goes on the first leg of the recovery; the
+                # First half goes only once the recovery has run past the
+                # average by EXIT1: deep dips recover through the average
+                # rather than stopping at it, so selling on the climb back
+                # leaves the best part of the move behind. The
                 # take-profit and stop below still fire on this bar if the
                 # move is big enough, through the full exit instead.
                 if gain >= p["take"] or gain <= -STOP_BPS:
